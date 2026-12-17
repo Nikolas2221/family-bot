@@ -186,7 +186,7 @@ export function createServerBackupService({ client, config }: { client: any; con
   function rejectBackupToken(): never {
     authenticationFailed = true;
     stopAutoBackups();
-    throw new Error('GitHub HTTP 401: GITHUB_BACKUP_TOKEN истёк или отозван. Обновите токен в Railway и перезапустите сервис. Автобэкапы остановлены.');
+    throw new Error('GitHub HTTP 401: GitHub отклонил GITHUB_BACKUP_TOKEN. Замените токен в Railway → Variables и примените изменения. Автобэкапы остановлены.');
   }
 
   async function putGithubFile(filePath: string, content: string, message: string): Promise<{ url?: string }> {
@@ -446,6 +446,7 @@ export function createServerBackupService({ client, config }: { client: any; con
         for (const guild of client.guilds.cache.values()) {
           if (authenticationFailed) break;
           const result = await createBackup(guild, reason);
+          if (authenticationFailed) break;
           if (!result.ok && result.skipped) {
             console.warn(`Auto server backup skipped for ${guild.id}: ${result.error}`);
           } else if (!result.ok) {

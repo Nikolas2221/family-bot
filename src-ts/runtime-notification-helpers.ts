@@ -396,10 +396,10 @@ export function createNotificationRuntimeHelpers(options: NotificationHelpersOpt
   }
 
   async function announceBuildUpdate(guild: Guild) {
+    if (!/^release(?:\s|:)/iu.test(deployCommitMessage.trim())) return;
     const documentedRelease = getReleaseNotes(productVersionSemver);
-    if (!/^release(?:\s|:)/iu.test(deployCommitMessage.trim()) || !documentedRelease
-      || ![...documentedRelease.added, ...documentedRelease.updated, ...documentedRelease.fixed].some(line => line.trim())) {
-      console.log(`[update-card] skipped ${guild.id}: not a documented release`);
+    if (!documentedRelease || ![...documentedRelease.added, ...documentedRelease.updated, ...documentedRelease.fixed].some(line => line.trim())) {
+      console.warn(`[update-card] skipped ${guild.id}: no release notes for ${productVersionSemver}`);
       return;
     }
     const record = database.getGuild(guild.id);

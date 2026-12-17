@@ -1,6 +1,15 @@
 import type { ReleaseNoteGroups } from './types';
 
 export const releaseNotes: Record<string, ReleaseNoteGroups> = {
+  '1.10.3': {
+    added: [],
+    updated: [],
+    fixed: [
+      'Discord и Telegram публикуют одну картинку обновления. Текст отправляется, если сгенерированная карточка недоступна',
+      'сборка GitHub Actions устанавливает согласованную версию Opus для голосового модуля',
+      'обычные деплои пропускают карточки без сообщения об ошибке. Если GitHub отклоняет токен бэкапов, причина записывается один раз'
+    ]
+  },
   '1.10.2': {
     added: [],
     updated: [],

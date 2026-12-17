@@ -129,7 +129,13 @@ async function main() {
   for (const [version, commit] of [['1.3.0', 'Fix storage recovery'], ['99.0.0', 'Release 99.0.0']]) {
     const silent = createNotificationRuntimeHelpers({ productVersionSemver: version, deployCommitMessage: commit,
       database: { getGuild() { throw new Error('no announcement should be prepared'); } } });
-    await silent.announceBuildUpdate(member.guild);
+    if (!commit.startsWith('Release')) {
+      const log = console.log;
+      const messages = [];
+      console.log = (...args) => messages.push(args.join(' '));
+      try { await silent.announceBuildUpdate(member.guild); } finally { console.log = log; }
+      assert.deepEqual(messages, [], 'ordinary deploys skip cards silently');
+    } else await silent.announceBuildUpdate(member.guild);
   }
   assert.equal(sentPayloads.length >= 2, true);
 
