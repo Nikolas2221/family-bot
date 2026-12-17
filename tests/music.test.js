@@ -89,6 +89,16 @@ async function main() {
     const failed = new MusicManager({ ...backend, play: async (_g,_c,track) => { played.push(track.title); if(track.title==='bad') throw Error('bad'); } }, immediate);
     failed.enqueue('fail','v',track('bad'),notify); failed.enqueue('fail','v',track('good'),notify);
     await tick(); await tick(); assert.ok(played.includes('good'));
+    const firstNotices = [], secondNotices = [];
+    const routing = new MusicManager({ ...backend, play: async (_g, _c, item) => {
+      if (item.title === 'bad') throw Error('bad track');
+    } }, immediate);
+    routing.enqueue('routes', 'v', track('good'), async text => firstNotices.push(text));
+    routing.enqueue('routes', 'v', track('bad'), async text => secondNotices.push(text));
+    await tick(); await tick();
+    assert.equal(firstNotices.length, 1);
+    assert.match(secondNotices[0], /bad/u);
+    assert.match(secondNotices[1], /пропущен/u);
     const member = (channelId, admin=false, roles=[]) => ({ voice: { channelId }, permissions: { has: permission => admin && permission===PermissionFlagsBits.Administrator }, roles: { cache: new Map(roles.map(id=>[id,{}])) } });
     assert.equal(canControlMusic(member('v'), 'v', []), true);
     assert.equal(canControlMusic(member('other'), 'v', []), false);

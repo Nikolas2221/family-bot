@@ -8,46 +8,44 @@ export class RateLimiter {
   private readonly windowMs: number;
   private timestamps: number[] = [];
   private queue: Array<() => void> = [];
-  private draining = false;
+  private timer?: ReturnType<typeof setTimeout>;
 
   constructor(options: RateLimiterOptions) {
     this.maxRequests = Math.max(1, Number(options.maxRequests) || 1);
     this.windowMs = Math.max(1000, Number(options.windowMs) || 60000);
   }
 
-  async acquire(): Promise<void> {
-    return new Promise(resolve => {
-      this.queue.push(resolve);
-      this.drain();
+  async acquire(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.queue.length >= 10) throw Error('Majestic API queue is full');
+    return new Promise((resolve, reject) => {
+      const admit = () => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+      };
+      const abort = () => {
+        const index = this.queue.indexOf(admit);
+        if (index !== -1) this.queue.splice(index, 1);
+        if (!this.queue.length && this.timer) {
+          clearTimeout(this.timer);
+          this.timer = undefined;
+        }
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      this.queue.push(admit);
+      if (!this.timer) this.tick();
     });
   }
 
-  private drain(): void {
-    if (this.draining) return;
-    this.draining = true;
-    this.tick();
-  }
-
   private tick(): void {
-    if (!this.queue.length) {
-      this.draining = false;
-      return;
-    }
-
+    this.timer = undefined;
     const now = Date.now();
     this.timestamps = this.timestamps.filter(timestamp => now - timestamp < this.windowMs);
-
-    if (this.timestamps.length < this.maxRequests) {
-      const resolve = this.queue.shift();
-      if (resolve) {
-        this.timestamps.push(now);
-        resolve();
-      }
-      this.tick();
-      return;
+    while (this.queue.length && this.timestamps.length < this.maxRequests) {
+      this.timestamps.push(now);
+      this.queue.shift()!();
     }
-
-    const oldest = this.timestamps[0] || now;
-    setTimeout(() => this.tick(), Math.max(25, this.windowMs - (now - oldest) + 25));
+    if (this.queue.length) this.timer = setTimeout(() => this.tick(), Math.max(1, this.timestamps[0]! + this.windowMs - now));
   }
 }

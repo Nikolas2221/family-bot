@@ -6,7 +6,8 @@ export interface MusicBackend {
   pause(guildId: string): boolean;
   resume(guildId: string): boolean;
 }
-interface Session { channelId: string; queue: Track[]; current?: Track; abort?: AbortController; running: boolean; notify: (text: string) => Promise<unknown> }
+type Notify = (text: string) => Promise<unknown>;
+interface Session { channelId: string; queue: Array<{ track: Track; notify: Notify }>; current?: Track; abort?: AbortController; running: boolean }
 export class MusicManager {
   private sessions = new Map<string, Session>();
   private searches = 0;
@@ -15,16 +16,17 @@ export class MusicManager {
   constructor(private backend: MusicBackend, private resolve: (track: Track, signal: AbortSignal) => Promise<ResolvedTrack>, private maxTrackMs = 900000, private maxSessions = 3) {}
   snapshot(guildId: string): { channelId: string; current?: Track; queue: Track[] } | undefined {
     const session = this.sessions.get(guildId);
-    return session ? { channelId: session.channelId, current: session.current && { ...session.current }, queue: session.queue.map(track => ({ ...track })) } : undefined;
+    return session ? { channelId: session.channelId, current: session.current && { ...session.current }, queue: session.queue.map(({ track }) => ({ ...track })) } : undefined;
   }
-  enqueue(guildId: string, channelId: string, track: Track, notify: Session['notify']): number {
+  enqueue(guildId: string, channelId: string, track: Track, notify: Notify): number {
     let session = this.sessions.get(guildId);
     if (session && session.channelId !== channelId) throw Error('Музыка уже играет в другом канале этого сервера.');
     if (!session && this.sessions.size >= this.maxSessions) throw Error('Музыкальный модуль занят на других серверах. Попробуйте позже.');
-    if (!session) { session = { channelId, queue: [], running: false, notify }; this.sessions.set(guildId, session); }
+    if (!session) { session = { channelId, queue: [], running: false }; this.sessions.set(guildId, session); }
     if (session.queue.length >= 25) throw Error('Очередь заполнена: максимум 25 ожидающих треков.');
-    if ([...session.queue, ...(session.current ? [session.current] : [])].filter(item => item.userId === track.userId).length >= 5) throw Error('От одного участника допускается не более 5 треков.');
-    session.queue.push({ ...track });
+    const queuedByUser = session.queue.filter(item => item.track.userId === track.userId).length;
+    if (queuedByUser + Number(session.current?.userId === track.userId) >= 5) throw Error('От одного участника допускается не более 5 треков.');
+    session.queue.push({ track: { ...track }, notify });
     const position = session.queue.length;
     if (!session.running) void this.pump(guildId, session);
     return position;
@@ -33,7 +35,8 @@ export class MusicManager {
     session.running = true;
     try {
       while (this.sessions.get(guildId) === session && session.queue.length) {
-        session.current = session.queue.shift()!;
+        const { track, notify } = session.queue.shift()!;
+        session.current = track;
         const controller = new AbortController(); session.abort = controller;
         const timer = setTimeout(() => controller.abort(), this.maxTrackMs);
         try {
@@ -44,7 +47,7 @@ export class MusicManager {
           if (controller.signal.aborted || this.sessions.get(guildId) !== session) continue;
           session.current.title = resolved.title;
           // A failed text notification must not stop the audio queue.
-          void Promise.resolve().then(() => session.notify('🎵 Найдено' + (resolved.source === 'audius' ? ' в Audius' : '') + ': ' + resolved.title)).catch(() => undefined);
+          void Promise.resolve().then(() => notify('🎵 Найдено' + (resolved.source === 'audius' ? ' в Audius' : '') + ': ' + resolved.title)).catch(() => undefined);
           await this.backend.play(guildId, session.channelId, resolved, controller.signal);
           this.failures.delete(guildId);
         } catch (error) {
@@ -54,7 +57,7 @@ export class MusicManager {
             while (this.failures.size > 500) this.failures.delete(this.failures.keys().next().value!);
             console.warn('[music] guild=' + guildId + ' stage=' + failure.stage + ' diagnostic=' + failure.diagnostic);
           }
-          if (!controller.signal.aborted && this.sessions.get(guildId) === session) void Promise.resolve().then(() => session.notify(failure.message + ' Трек пропущен.')).catch(() => undefined);
+          if (!controller.signal.aborted && this.sessions.get(guildId) === session) void Promise.resolve().then(() => notify(failure.message + ' Трек пропущен.')).catch(() => undefined);
         } finally { clearTimeout(timer); controller.abort(); session.current = undefined; session.abort = undefined; }
       }
     } finally {

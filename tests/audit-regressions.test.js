@@ -52,6 +52,16 @@ async function main() {
     await assert.rejects(service.answerLawQuestion('test', [{ excerpt: 'source' }]), /timeout after 15ms/);
     const majestic = new MajesticApiClient({ apiKey: 'fake', timeoutMs: 15, fetchImpl: async () => ({ ok: true, json: () => new Promise(() => {}) }) });
     await assert.rejects(majestic.get('/test'), /Majestic API timeout/);
+    let queuedFetches = 0;
+    const limited = new MajesticApiClient({ apiKey: 'fake', timeoutMs: 20, maxRequests: 1, windowMs: 1000,
+      fetchImpl: async () => { queuedFetches++; return Response.json({}); } });
+    await limited.get('/first');
+    const queued = Array.from({ length: 11 }, () => limited.get('/queued').catch(error => error.message));
+    const outcomes = await Promise.race([Promise.all(queued), new Promise(resolve => setTimeout(() => resolve('still waiting'), 300))]);
+    assert.ok(Array.isArray(outcomes), 'rate limiter waiting counts towards the timeout');
+    assert.ok(outcomes.includes('Majestic API queue is full'));
+    assert.ok(outcomes.includes('Majestic API timeout'));
+    assert.equal(queuedFetches, 1);
     const denied = new MajesticApiClient({ apiKey: 'fake', fetchImpl: async () => new Response('private-provider-body', { status: 403 }) });
     await assert.rejects(denied.get('/test'), error => error.status === 403 && !error.message.includes('private-provider-body') && error.body === '');
     const journal = new AdminChanges(path.join(dir, 'admin.json'));

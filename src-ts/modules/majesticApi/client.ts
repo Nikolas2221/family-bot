@@ -49,8 +49,6 @@ export class MajesticApiClient {
   }
 
   async get<T>(path: string, searchParams?: Record<string, string | number>): Promise<T> {
-    await this.limiter.acquire();
-
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(searchParams || {})) {
       url.searchParams.set(key, String(value));
@@ -60,6 +58,8 @@ export class MajesticApiClient {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const operation = async () => {
+      await this.limiter.acquire(controller.signal);
+      controller.signal.throwIfAborted();
       const response = await this.fetchImpl(url.toString(), {
         method: 'GET', signal: controller.signal,
         headers: { [this.authHeaderName]: authValue, Accept: 'application/json' }
@@ -73,7 +73,11 @@ export class MajesticApiClient {
     };
     try {
       return await Promise.race([operation(), new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Error('Majestic API timeout')); }, this.timeoutMs);
+        timer = setTimeout(() => {
+          const error = new Error('Majestic API timeout');
+          controller.abort(error);
+          reject(error);
+        }, this.timeoutMs);
       })]);
     } finally { if (timer) clearTimeout(timer); }
 

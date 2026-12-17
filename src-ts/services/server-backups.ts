@@ -359,15 +359,26 @@ export function createServerBackupService({ client, config }: { client: any; con
     const roleMap = new Map<string, string>();
     roleMap.set(backup.guild?.id || guild.id, guild.id);
 
-    const existingRolesByName = new Map(Array.from(guild.roles.cache.values()).map((role: any) => [role.name, role]));
     const roles = [...backupRoles].sort((left: any, right: any) => left.position - right.position);
+    const existingRoles = Array.from(guild.roles.cache.values() as Iterable<{ id: string; name: string; managed?: boolean }>)
+      .filter(role => role.id !== guild.id && !role.managed);
+    for (const roleData of roles) {
+      const exact = guild.roles.cache.get(roleData.id);
+      if (exact) {
+        roleMap.set(roleData.id, exact.id);
+      } else {
+        const matching = existingRoles.filter(role => role.name === roleData.name);
+        const candidate = matching[0];
+        if (matching.length > 1 || (candidate && roles.some(other => other !== roleData && (other.name === roleData.name || other.id === candidate.id)))) {
+          return { ok: false, error: 'Неоднозначное сопоставление ролей в backup. Проверьте одноимённые роли перед восстановлением.' };
+        }
+        if (candidate) roleMap.set(roleData.id, candidate.id);
+      }
+    }
+
     let rolesCreated = 0;
     for (const roleData of roles) {
-      const existing = guild.roles.cache.get(roleData.id) || existingRolesByName.get(roleData.name) as any;
-      if (existing) {
-        roleMap.set(roleData.id, existing.id);
-        continue;
-      }
+      if (roleMap.has(roleData.id)) continue;
       const role = await guild.roles.create({
         name: roleData.name,
         color: roleData.color || undefined,
@@ -386,10 +397,12 @@ export function createServerBackupService({ client, config }: { client: any; con
     let channelsCreated = 0;
 
     async function createChannel(channelData: any) {
+      const exact = guild.channels.cache.get(channelData.id);
+      if (exact) { channelMap.set(channelData.id, exact.id); return; }
       const parentId = channelData.parentId ? channelMap.get(channelData.parentId) : null;
       const matching = [...guild.channels.cache.values()].filter((channel: any) => channel.name === channelData.name && channel.type === channelData.type && (channel.parentId || null) === parentId);
       if (matching.length > 1) throw Error('Ambiguous existing channels');
-      const existing = guild.channels.cache.get(channelData.id) || matching[0];
+      const existing = matching[0];
       if (existing) { channelMap.set(channelData.id, existing.id); return; }
       const overwrites = (channelData.permissionOverwrites || [])
         .map((overwrite: any) => {

@@ -69,6 +69,12 @@ async function main() {
   assert.equal(store.announcements[0].telegramMessageId, 'telegram-message-1');
   assert.equal(store.announcements.length, 2);
 
+  const longText = 'а'.repeat(2200);
+  assert.equal((await service.sendDiscordFromTelegram({ type: 'announcement', text: longText, authorId: 'tg-1', authorName: 'Admin' })).ok, true);
+  const longMessage = discordMessages.at(-1);
+  assert.ok((longMessage.content || '').length <= 2000);
+  assert.equal(longMessage.embeds[0].description, longText);
+
   const fallbackDiscordMessages = [];
   const fallbackService = createAnnouncementService({
     storage: {
@@ -131,7 +137,7 @@ async function main() {
       getStore: () => ({ applications: [], announcements: [] }),
       save() {}
     },
-    client: { channels: { fetch: async () => null } },
+    client: { channels: { fetch: async () => ({ send: async () => ({ id: 'already-sent' }) }) } },
     telegramNotifications: {
       enabled: false,
       sendAnnouncement: async () => ({ ok: false, messageId: '' })
@@ -143,9 +149,11 @@ async function main() {
     type: 'event',
     text: 'Telegram выключен',
     authorId: 'discord-3',
-    authorName: 'Admin'
+    authorName: 'Admin',
+    fallbackDiscordChannelId: 'current-channel'
   });
-  assert.deepEqual(disabledResult, { ok: false, code: 'telegram_disabled' });
+  assert.equal(disabledResult.code, 'telegram_disabled');
+  assert.match(formatAnnouncementResultMessage(disabledResult, 'telegram'), /Discord: опубликовано/u);
   assert.match(formatAnnouncementResultMessage(disabledResult, 'telegram'), /TELEGRAM_BOT_TOKEN/u);
 
   const telegramFailService = createAnnouncementService({

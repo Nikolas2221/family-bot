@@ -158,6 +158,12 @@ async function main() {
     const repeated = await service.restoreBackup(realTarget, 'snapshot');
     assert.equal(repeated.ok, true);
     assert.equal(created, initialCreated, 'retry reuses already restored roles and channels');
+    realTarget.roles.cache.set('duplicate', { id: 'duplicate', name: 'Member' });
+    const ambiguous = await service.restoreBackup(realTarget, 'snapshot');
+    assert.equal(ambiguous.ok, false);
+    assert.match(ambiguous.error, /неоднознач/iu);
+    assert.equal(created, initialCreated, 'an ambiguous role mapping must not mutate the guild');
+    realTarget.roles.cache.delete('duplicate');
     backup = { ...snapshot, channels: [{ ...snapshot.channels[1], parentId: 'missing' }] };
     assert.equal((await service.verifyBackup('guild', 'snapshot')).ok, false);
     assert.equal((await service.restoreBackup(realTarget, 'snapshot')).ok, false);
