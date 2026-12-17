@@ -7,8 +7,8 @@ The banner was created with the built-in image generator from the approved mocku
 it is not an official Rockstar asset.
 
 Artwork uses real semver, build ID and nonempty release-note groups. Version text is
-rendered by code, not baked into the banner. The normal changelog remains accessible
-as Discord fields / Telegram text, even if image generation is unavailable.
+rendered by code, not baked into the banner. Discord and Telegram send one image
+without a duplicate changelog. When image generation fails, the update uses text.
 
 The renderer uses the project's existing Playwright/Chromium installation. There
 are no new packages or external image-hosting requirements. No network resources

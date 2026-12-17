@@ -18,21 +18,24 @@ async function main() {
   const attachmentEmbed = buildUpdateAnnouncementEmbed({ semver: '2', buildId: 'x', versionLabel: 'test', imageUrl: 'attachment://klaiz-update.png' });
   assert.equal(attachmentEmbed.toJSON().image.url, 'attachment://klaiz-update.png');
   const files = [];
+  const photoOptions = [];
   const messages = [];
   let renders = 0;
   let custom = false;
   let fail = false;
   const telegram = createTelegramNotificationService({ adminChatId: 'admin', getCardStyle: () => custom ? { imageUrl: 'https://example.com/custom.png' } : {},
     renderUpdateArtwork: async () => { renders++; if (fail) throw Error('render unavailable'); return Buffer.from('image'); },
-    sender: { sendPhoto: async (_chat, photo) => files.push(photo), sendMessage: async (_chat, text) => messages.push(text) }, logger: { warn() {} }
+    sender: { sendPhoto: async (_chat, photo, extra) => { files.push(photo); photoOptions.push(extra); }, sendMessage: async (_chat, text) => messages.push(text) }, logger: { warn() {} }
   });
   const input = { guildId: 'guild', semver: '1.5.0', buildId: 'abc', versionLabel: 'KLAIZ', changeLines: { added: ['New style'] } };
   assert.equal(await telegram.notifyUpdateAnnouncement(input), true);
   assert.ok(Buffer.isBuffer(files[0].source));
-  assert.match(messages[0], /New style/);
+  assert.equal(messages.length, 0);
+  assert.equal(photoOptions[0]?.caption, undefined);
   fail = true;
   assert.equal(await telegram.notifyUpdateAnnouncement(input), true);
-  assert.equal(messages.length, 2);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /New style/);
   custom = true;
   fail = false;
   const before = renders;
@@ -62,8 +65,8 @@ async function main() {
   await helper.announceBuildUpdate(discordGuild);
   assert.equal(announced, true);
   assert.ok(Buffer.isBuffer(discordPayloads[0].files[0].attachment));
-  assert.equal(discordPayloads[0].embeds[0].toJSON().image.url, 'attachment://klaiz-update.png');
-  assert.equal(discordPayloads[0].embeds[0].toJSON().title, 'Custom title');
+  assert.equal(discordPayloads[0].embeds, undefined);
+  assert.equal(discordPayloads[0].content, undefined);
   canAttach = false;
   await helper.announceBuildUpdate({ ...discordGuild, id: 'no-attachment-permission' });
   assert.equal(discordPayloads.at(-1).files, undefined);

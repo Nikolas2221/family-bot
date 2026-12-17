@@ -453,7 +453,7 @@ export function createNotificationRuntimeHelpers(options: NotificationHelpersOpt
         const channelArtwork = artwork && (!channel.permissionsFor
           || channel.permissionsFor(guild.client.user.id)?.has(PermissionFlagsBits.AttachFiles)) ? artwork : undefined;
 
-        discordSent = await channel.send({
+        const payload = channelArtwork ? { files: [{ attachment: channelArtwork, name: 'klaiz-update.png' }] } : {
           embeds: [
             applyCardStyle(embeds.buildUpdateAnnouncementEmbed({
               versionLabel: productVersionLabel,
@@ -463,12 +463,11 @@ export function createNotificationRuntimeHelpers(options: NotificationHelpersOpt
               changeLines,
               title: process.env.UPDATE_CARD_TITLE || 'KLAIZ | Vice City Edition',
               color: process.env.UPDATE_CARD_COLOR || '#ff71bc',
-              imageUrl: channelArtwork ? 'attachment://klaiz-update.png'
-                : options.renderUpdateArtwork ? '' : customImage || resolveGuildSettings(guild.id).visuals?.familyBanner || ''
+              imageUrl: options.renderUpdateArtwork ? '' : customImage || resolveGuildSettings(guild.id).visuals?.familyBanner || ''
             }), updateAppearance)
-          ],
-          ...(channelArtwork ? { files: [{ attachment: channelArtwork, name: 'klaiz-update.png' }] } : {})
-        }).then(() => true).catch(error => {
+          ]
+        };
+        discordSent = await channel.send(payload).then(() => true).catch(error => {
           discordFailure = error instanceof Error ? error.message : String(error);
           return false;
         });

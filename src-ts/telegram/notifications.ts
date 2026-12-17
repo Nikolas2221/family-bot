@@ -410,7 +410,6 @@ export function createTelegramNotificationService(options: {
     },
     async notifyUpdateAnnouncement(input) {
       if (!allowsGuild(input.guildId)) return Promise.resolve(false);
-      const body = buildUpdateAnnouncementHtml(input);
       const style = input.guildId ? options.getCardStyle?.(input.guildId, 'updates') || {} : {};
       if (options.renderUpdateArtwork && sender?.sendPhoto && enabled && announcementsChatId) {
         try {
@@ -418,12 +417,11 @@ export function createTelegramNotificationService(options: {
             semver: input.semver, buildId: input.buildId, changeLines: input.changeLines,
             title: style.title, footer: style.footer, color: style.color
           });
-          await sender.sendPhoto(announcementsChatId, { source: artwork, filename: 'klaiz-update.png' }, {
-            caption: `KLAIZ · Vice City Edition\nОбновление ${input.semver}`
-          });
+          await sender.sendPhoto(announcementsChatId, { source: artwork, filename: 'klaiz-update.png' });
+          return true;
         } catch { logger.warn('Telegram update artwork failed; keeping release text.'); }
       }
-      return sendStyled(announcementsChatId, body, input.guildId, 'updates', {
+      return sendStyled(announcementsChatId, buildUpdateAnnouncementHtml(input), input.guildId, 'updates', {
         parse_mode: 'HTML'
       }, Boolean(options.renderUpdateArtwork));
     },
