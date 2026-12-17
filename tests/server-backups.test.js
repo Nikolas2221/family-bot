@@ -41,7 +41,10 @@ async function main() {
   const originalFetch = global.fetch;
   let putCalls = 0;
 
-  global.fetch = async (_url, options = {}) => {
+  global.fetch = async (url, options = {}) => {
+    if (url === 'https://api.github.com/repos/owner/repo') {
+      return Response.json({ private: true, visibility: 'private' });
+    }
     if (options.method === 'PUT') {
       putCalls += 1;
       await new Promise(resolve => setTimeout(resolve, 5));
@@ -80,6 +83,22 @@ async function main() {
 
     assert.equal(left.ok, true);
     assert.equal(right.ok, true);
+    for (const metadata of [
+      () => Response.json({ private: false, visibility: 'public' }),
+      () => Response.json({ private: true, visibility: 'internal' }),
+      () => Response.json({ message: 'Unknown fields' }),
+      () => new Response('Forbidden', { status: 403 }),
+      () => { throw Error('network unavailable'); }
+    ]) {
+      const calls = [];
+      global.fetch = async (url, options) => {
+        calls.push([url, options?.method]);
+        if (options?.method === 'PUT') return Response.json({});
+        return metadata();
+      };
+      assert.equal((await buildService().createBackup(firstGuild)).ok, false);
+      assert.deepEqual(calls, [['https://api.github.com/repos/owner/repo', undefined]]);
+    }
     let rejectedCalls = 0;
     global.fetch = async () => { rejectedCalls++; return { ok: false, status: 401, text: async () => 'Bad credentials' }; };
     const rejected = buildService();

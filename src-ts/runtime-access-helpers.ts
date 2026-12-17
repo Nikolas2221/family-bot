@@ -56,8 +56,8 @@ export function resolveTargetTextChannel(interaction: any, channelOptionName: st
   return channel;
 }
 
-export function canManageTargetChannel(accessApi: any, member: any, channel: any): boolean {
-  return accessApi.canManageTargetChannel(member, channel);
+export function canManageTargetChannel(accessApi: any, member: any, channel: any, permission: bigint): boolean {
+  return accessApi.canManageTargetChannel(member, channel, permission);
 }
 
 export function formatModerationTimestamp(timestamp: number | string | Date): string {

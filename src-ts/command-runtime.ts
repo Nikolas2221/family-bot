@@ -201,7 +201,7 @@ interface CommandRuntimeOptions {
   replyAndAutoDelete(interaction: any, payload: Record<string, unknown>): Promise<any>;
   editReplyAndAutoDelete(interaction: any, payload: Record<string, unknown>): Promise<any>;
   resolveTargetTextChannel(interaction: any): any;
-  canManageTargetChannel(member: any, channel: any): boolean;
+  canManageTargetChannel(member: any, channel: any, permission: bigint): boolean;
   fetchRecentDeletableMessages(channel: any, count: number): Promise<any[]>;
   deleteMessagesFast(messages: any[]): Promise<number>;
   fetchMessagesForUser(channel: any, userId: string, count: number): Promise<{ messages: any[]; matched: number; blocked: number; system: number }>;
@@ -1299,11 +1299,6 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
   }
 
   if (interaction.commandName === 'purge') {
-    if (!canModerate(interaction.member)) {
-      await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
-      return true;
-    }
-
     const count = interaction.options.getInteger(copy.commands.countOptionName, true);
     if (count < 1 || count > 500) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.invalidCount });
@@ -1316,7 +1311,7 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canManageTargetChannel(interaction.member, channel)) {
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageMessages)) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
       return true;
     }
@@ -1334,11 +1329,6 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canModerate(interaction.member)) {
-      await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
-      return true;
-    }
-
     const user = interaction.options.getUser(copy.commands.userOptionName, true);
     const count = interaction.options.getInteger(copy.commands.countOptionName, true);
     if (count < 1 || count > 500) {
@@ -1352,7 +1342,7 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canManageTargetChannel(interaction.member, channel)) {
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageMessages)) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
       return true;
     }
@@ -1372,11 +1362,6 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canModerate(interaction.member)) {
-      await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
-      return true;
-    }
-
     const confirmation = interaction.options.getString(copy.commands.confirmOptionName, true).trim().toUpperCase();
     if (confirmation !== 'CLEAR') {
       await replyAndAutoDelete(interaction, { content: copy.moderation.invalidConfirmation });
@@ -1389,7 +1374,7 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canManageTargetChannel(interaction.member, channel)) {
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageChannels)) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
       return true;
     }
@@ -1417,6 +1402,11 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       }
 
       await clearClone.delete(`Rollback failed clear by ${interaction.user.id}`).catch(() => {});
+    }
+
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageMessages)) {
+      await editReplyAndAutoDelete(interaction, { content: copy.moderation.actionFailed('clearallchannel') });
+      return true;
     }
 
     const { deleted, requested, skippedSystem, skippedBlocked } = await clearChannelByMessages(channel);
@@ -1506,18 +1496,13 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
   }
 
   if (interaction.commandName === 'lockchannel' || interaction.commandName === 'unlockchannel') {
-    if (!canModerate(interaction.member)) {
-      await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
-      return true;
-    }
-
     const channel = resolveTargetTextChannel(interaction);
     if (!channel) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.notTextChannel });
       return true;
     }
 
-    if (!canManageTargetChannel(interaction.member, channel)) {
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageRoles)) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
       return true;
     }
@@ -1576,11 +1561,6 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
   }
 
   if (interaction.commandName === 'slowmode') {
-    if (!canModerate(interaction.member)) {
-      await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
-      return true;
-    }
-
     const seconds = interaction.options.getInteger(copy.commands.secondsOptionName, true);
     if (seconds < 0 || seconds > 21600) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.invalidSeconds });
@@ -1593,7 +1573,7 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
-    if (!canManageTargetChannel(interaction.member, channel)) {
+    if (!canManageTargetChannel(interaction.member, channel, PermissionFlagsBits.ManageChannels)) {
       await replyAndAutoDelete(interaction, { content: copy.moderation.noAccess });
       return true;
     }

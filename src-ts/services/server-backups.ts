@@ -107,8 +107,12 @@ function canCreateChannelType(type: number): boolean {
   ].includes(type);
 }
 
+function githubRepositoryUrl(config: BackupConfig): string {
+  return `https://api.github.com/repos/${encodeURIComponent(config.githubOwner)}/${encodeURIComponent(config.githubRepo)}`;
+}
+
 function githubApiBase(config: BackupConfig): string {
-  return `https://api.github.com/repos/${config.githubOwner}/${config.githubRepo}/contents`;
+  return githubRepositoryUrl(config) + '/contents';
 }
 
 export function validateBackupSnapshot(backup: any, guildId: string): string {
@@ -179,15 +183,33 @@ export function createServerBackupService({ client, config }: { client: any; con
     };
   }
 
+  function rejectBackupToken(): never {
+    authenticationFailed = true;
+    stopAutoBackups();
+    throw new Error('GitHub HTTP 401: GITHUB_BACKUP_TOKEN истёк или отозван. Обновите токен в Railway и перезапустите сервис. Автобэкапы остановлены.');
+  }
+
   async function putGithubFile(filePath: string, content: string, message: string): Promise<{ url?: string }> {
+    const headers = {
+      authorization: `Bearer ${config.githubToken}`,
+      accept: 'application/vnd.github+json',
+      'user-agent': 'FamilyBotBackup'
+    };
+    const repository = await fetch(githubRepositoryUrl(config), {
+      signal: AbortSignal.timeout(15000), redirect: 'error', headers
+    });
+    if (repository.status === 401) rejectBackupToken();
+    if (!repository.ok) throw Error(`Не удалось проверить видимость репозитория GitHub (HTTP ${repository.status}). Backup не отправлен.`);
+    const metadata = await repository.json();
+    if (metadata?.private !== true || metadata?.visibility !== 'private') {
+      throw Error('Backup не отправлен: укажите репозиторий GitHub с видимостью Private.');
+    }
+
     const endpoint = `${githubApiBase(config)}/${filePath}`;
     const existing = await fetch(`${endpoint}?ref=${encodeURIComponent(config.githubBranch)}`, {
       signal: AbortSignal.timeout(15000),
-      headers: {
-        authorization: `Bearer ${config.githubToken}`,
-        accept: 'application/vnd.github+json',
-        'user-agent': 'FamilyBotBackup'
-      }
+      redirect: 'error',
+      headers
     }).then(async response => response.ok ? response.json() : null).catch(() => null);
 
     const payload: Record<string, unknown> = {
@@ -199,21 +221,14 @@ export function createServerBackupService({ client, config }: { client: any; con
 
     const result = await fetch(endpoint, {
       method: 'PUT',
-      headers: {
-        authorization: `Bearer ${config.githubToken}`,
-        accept: 'application/vnd.github+json',
-        'content-type': 'application/json',
-        'user-agent': 'FamilyBotBackup'
-      },
+      signal: AbortSignal.timeout(15000),
+      redirect: 'error',
+      headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(payload)
     });
 
     if (!result.ok) {
-      if (result.status === 401) {
-        authenticationFailed = true;
-        stopAutoBackups();
-        throw new Error('GitHub HTTP 401: GITHUB_BACKUP_TOKEN истёк или отозван. Обновите токен в Railway и перезапустите сервис. Автобэкапы остановлены.');
-      }
+      if (result.status === 401) rejectBackupToken();
       throw new Error(`GitHub HTTP ${result.status}: резервная копия не сохранена. Проверьте доступ токена к репозиторию.`);
     }
 

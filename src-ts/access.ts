@@ -129,14 +129,13 @@ export function createAccessApi(options: CreateAccessApiOptions) {
     return channelGuard.allowedRoles.length > 0 && hasAnyRole(member, channelGuard.allowedRoles);
   }
 
-  function canManageTargetChannel(member: MemberLike | null | undefined, channel: ChannelLike | null | undefined): boolean {
+  function canManageTargetChannel(member: MemberLike | null | undefined, channel: ChannelLike | null | undefined, permission: bigint): boolean {
     if (!member || !channel) return false;
     if (hasPermission(member, PermissionFlagsBits.Administrator)) return true;
 
     const permissions = channel.permissionsFor(member);
     return Boolean(
-      permissions?.has(PermissionFlagsBits.ManageMessages) ||
-      permissions?.has(PermissionFlagsBits.ManageChannels)
+      permissions?.has(PermissionFlagsBits.ViewChannel) && permissions.has(permission)
     );
   }
 

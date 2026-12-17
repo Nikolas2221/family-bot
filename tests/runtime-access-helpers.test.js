@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { PermissionFlagsBits: P, PermissionsBitField } = require('discord.js');
+const { createAccessApi } = require('../dist-ts/access');
 
 const {
   canApplications,
@@ -17,6 +19,16 @@ const {
 const { canConfirmWelcome, getMemberVerificationRoleIdFromEnv } = require('../dist-ts/interaction-runtime');
 
 async function main() {
+  const permissions = createAccessApi({});
+  const actor = { permissions: new PermissionsBitField() };
+  const channelWith = (...flags) => ({ permissionsFor: () => new PermissionsBitField(flags) });
+  const target = channelWith(P.ViewChannel, P.ManageMessages);
+  assert.equal(permissions.canManageTargetChannel(actor, target, P.ManageChannels), false);
+  assert.equal(permissions.canManageTargetChannel(actor, target, P.ManageRoles), false);
+  assert.equal(permissions.canManageTargetChannel(actor, target, P.ManageMessages), true);
+  assert.equal(permissions.canManageTargetChannel(actor, channelWith(P.ManageChannels), P.ManageChannels), false);
+  assert.equal(permissions.canManageTargetChannel(actor, channelWith(P.ViewChannel, P.ManageRoles), P.ManageRoles), true);
+  assert.equal(permissions.canManageTargetChannel(actor, channelWith(P.ViewChannel, P.ManageChannels), P.ManageMessages), false);
   const accessApi = {
     canApplications: () => true,
     canDiscipline: () => true,
@@ -26,7 +38,7 @@ async function main() {
     canUseSecurity: () => true,
     canBypassLeakGuard: () => false,
     canBypassChannelGuard: () => true,
-    canManageTargetChannel: (_member, channel) => channel?.id === 'ok'
+    canManageTargetChannel: (_member, channel, permission) => channel?.id === 'ok' && permission === P.ManageMessages
   };
 
   assert.equal(canApplications(accessApi, {}), true);
@@ -37,8 +49,8 @@ async function main() {
   assert.equal(canUseSecurity(accessApi, {}), true);
   assert.equal(canBypassLeakGuard(accessApi, {}), false);
   assert.equal(canBypassChannelGuard(accessApi, {}), true);
-  assert.equal(canManageTargetChannel(accessApi, {}, { id: 'ok' }), true);
-  assert.equal(canManageTargetChannel(accessApi, {}, { id: 'bad' }), false);
+  assert.equal(canManageTargetChannel(accessApi, {}, { id: 'ok' }, P.ManageMessages), true);
+  assert.equal(canManageTargetChannel(accessApi, {}, { id: 'bad' }, P.ManageMessages), false);
 
   const fakePermissions = {
     has(flag) {

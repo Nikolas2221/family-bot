@@ -1077,8 +1077,8 @@ function resolveTargetTextChannel(interaction: any) {
   return resolveTargetTextChannelHelper(interaction, copy.commands.channelOptionName);
 }
 
-function canManageTargetChannel(member: any, channel: any) {
-  return canManageTargetChannelHelper(accessApi, member, channel);
+function canManageTargetChannel(member: any, channel: any, permission: bigint) {
+  return canManageTargetChannelHelper(accessApi, member, channel, permission);
 }
 
 function formatModerationTimestamp(timestamp: any) {
