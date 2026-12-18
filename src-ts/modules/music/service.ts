@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder, type Client, type GuildMember, type Interaction } from 'discord.js';
 import { MusicManager } from './manager';
 import { DiscordMusicBackend } from './backend';
-import { resolveTrack, youtubePage } from './sources';
+import { musicProcessEnv, resolveTrack, youtubePage } from './sources';
 import { trackListener } from '../../services/shutdown';
 export function buildMusicCommand() {
   return new SlashCommandBuilder().setName('music').setDescription('Музыка: поиск по названию, файлы и очередь')
@@ -26,7 +26,7 @@ export function createMusicService(client: Client, enabled: (guildId: string) =>
   const dependencies = () => {
     if (dependencyCache && dependencyCache.expires > Date.now()) return dependencyCache.result;
     const available = (command: string, args: string[]) => new Promise<boolean>(resolve => {
-      const child = spawn(command, args, { windowsHide: true, stdio: 'ignore' });
+      const child = spawn(command, args, { env: musicProcessEnv(), windowsHide: true, stdio: 'ignore' });
       let done = false;
       const finish = (result: boolean) => { if (done) return; done = true; clearTimeout(timer); child.kill(); resolve(result); };
       const timer = setTimeout(() => finish(false), 3000);
@@ -92,15 +92,17 @@ export function createMusicService(client: Client, enabled: (guildId: string) =>
       const query = interaction.options.getString('query')?.trim();
       if ((!query && !file) || (query && file)) { await reply('Укажите либо название/ссылку в query, либо один аудиофайл.'); return true; }
       if (file && (file.size > 100 * 1024 * 1024 || !/\.(mp3|ogg|opus|wav|flac|m4a|aac|webm)$/iu.test(file.name))) { await reply('Нужен аудиофайл поддерживаемого формата до 100 МБ.'); return true; }
+      const isLink = /^https?:\/\//iu.test(query || '');
+      const title = file?.name || (isLink ? 'Трек по ссылке' : query!);
       await interaction.deferReply({ flags: 64 });
       const ready = await dependencies();
       const needsYtDlp = !file && Boolean(youtubePage(query));
       if (!ready.ffmpeg || (needsYtDlp && !ready.search)) { await reply('Музыка не готова. Нужен FFmpeg; для YouTube-ссылок также нужен yt-dlp. Проверьте /music status.'); return true; }
       try {
         const target = interaction.channel;
-        const position = manager.enqueue(interaction.guildId, channel.id, { query: file?.url || query!, title: file?.name || query!, userId: interaction.user.id },
+        const position = manager.enqueue(interaction.guildId, channel.id, { query: file?.url || query!, title, userId: interaction.user.id },
           text => target && 'send' in target ? target.send({ content: text.slice(0, 1800), allowedMentions: { parse: [] } }) : Promise.resolve());
-        await reply('Добавлено в очередь: ' + (file?.name || query) + '. Позиция: ' + position + (!file && !/^https?:\/\//iu.test(query || '') ? '. Поиск в Audius: первый доступный трек.' : '.'));
+        await reply('Добавлено в очередь: ' + title + '. Позиция: ' + position + (!file && !isLink ? '. Поиск в Audius: первый доступный трек.' : '.'));
       } catch (error) { await reply(error instanceof Error ? error.message : 'Не удалось добавить трек.'); }
       return true;
     }

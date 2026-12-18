@@ -133,12 +133,12 @@ async function main() {
       setImmediate(()=>{child.stdout.write(JSON.stringify({ entries: [{ title:'Кино — Группа крови', url:'https://example.com/audio.webm',duration:240 }] }));child.emit('close',0);});
       return child;
     };
-    const found = await resolveTrack(track('https://www.youtube.com/watch?v=test'), new AbortController().signal);
+    const found = await resolveTrack(track('https://www.youtube.com/watch?v=SampleId_01'), new AbortController().signal);
     assert.equal(found.title,'Кино — Группа крови');
-    assert.equal(command.args.at(-1),'https://www.youtube.com/watch?v=test');
+    assert.equal(command.args.at(-1),'https://www.youtube.com/watch?v=SampleId_01');
     assert.equal(command.options.shell,undefined);
     const cancelled = new AbortController(); cancelled.abort();
-    await assert.rejects(resolveTrack(track('https://www.youtube.com/watch?v=test'),cancelled.signal), /отменён/);
+    await assert.rejects(resolveTrack(track('https://www.youtube.com/watch?v=SampleId_01'),cancelled.signal), /отменён/);
     const Opus = require('opusscript'); const encoder = new Opus(48000,2,Opus.Application.AUDIO);
     assert.ok(encoder.encode(Buffer.alloc(960*2*2),960).length>0); encoder.delete();
     const client = new EventEmitter(); client.guilds = { cache: new Map() };
@@ -151,6 +151,32 @@ async function main() {
     const entrypoint = fs.readFileSync(path.resolve(__dirname, '../src-ts/index.ts'), 'utf8');
     assert.ok(entrypoint.indexOf('musicService.registerEvents()') > entrypoint.indexOf('registerEventRuntime({'), 'music listeners attach after event-runtime removes old listeners');
     const json=buildMusicCommand().toJSON();assert.equal(json.name,'music');assert.deepEqual(json.options.map(item=>item.name),['play','queue','pause','resume','skip','stop','status']);
+
+    const query = 'https://audio.example/song.mp3?access=fixture';
+    const responses = [];
+    dns.lookup = async () => { throw Error('Fixture source unavailable'); };
+    childProcess.spawn = () => {
+      const child = new EventEmitter();
+      child.kill = () => {};
+      queueMicrotask(() => child.emit('close', 0));
+      return child;
+    };
+    const interaction = {
+      isChatInputCommand: () => true,
+      inCachedGuild: () => true,
+      commandName: 'music',
+      guildId: 'different-guild',
+      guild: { members: { me: {} } },
+      member: { voice: { channel: { id: 'voice', type: ChannelType.GuildVoice, permissionsFor: () => ({ has: () => true }) } } },
+      user: { id: 'listener' },
+      options: { getSubcommand: () => 'play', getAttachment: () => null, getString: () => query },
+      deferReply: async () => { interaction.deferred = true; },
+      editReply: async payload => { responses.push(payload.content); }
+    };
+    assert.equal(await music.handleInteraction(interaction), true);
+    assert.match(responses[0], /Трек по ссылке/u);
+    assert.ok(!responses[0].includes(query));
+    music.stop();
     console.log('PASS music: room persistence/humans/delete failure, queue isolation/limits/cancellation/races, roles, search by name, private URL rejection and real Opus encoding');
   } finally { childProcess.spawn=originalSpawn; dns.lookup=originalLookup; https.get=originalGet; fs.rmSync(dir,{recursive:true,force:true}); }
 }

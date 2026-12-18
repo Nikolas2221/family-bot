@@ -72,7 +72,10 @@ async function main() {
     await assert.rejects(ranks.promote(member), /role missing or inaccessible/);
     assert.equal(roleWrites, 0);
     const dockerignore = fs.readFileSync(path.resolve(__dirname, '../.dockerignore'), 'utf8');
-    for (const entry of ['*.admin-changes.json*', '*.ai-usage.json*', 'data-backups']) assert.ok(dockerignore.includes(entry));
+    const dockerRules = dockerignore.split(/\r?\n/u).filter(line => line && !line.startsWith('#'));
+    assert.equal(dockerRules[0], '**');
+    assert.deepEqual(dockerRules.slice(1).filter(line => line.endsWith('**')), ['!src-ts/**', '!scripts/**', '!tests/**']);
+    assert.ok(dockerRules.includes('!assets/vice-city/banner.png'));
     console.log('PASS full audit regressions: quota schema/day, future backup, full archives/CLI, body timeout, rollback errors, missing rank role, Docker exclusions');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }

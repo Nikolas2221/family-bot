@@ -8,6 +8,17 @@ import type { IncomingMessage } from 'node:http';
 import { searchAudius } from './audius';
 export interface Track { query: string; title: string; url?: string; userId: string }
 export interface ResolvedTrack { title: string; url: string; headers?: Record<string, string>; webpageUrl?: string; source?: 'audius' }
+const youtubeHosts = ['youtube.com', 'www.youtube.com', 'music.youtube.com', 'youtu.be'];
+const musicProcessVariables = ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'];
+
+export function musicProcessEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of musicProcessVariables) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
+}
+
 const blocked = new BlockList();
 for (const [address, prefix] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.168.0.0',16],['192.0.0.0',24],['192.0.2.0',24],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',4],['240.0.0.0',4]] as const) blocked.addSubnet(address, prefix, 'ipv4');
 export function publicAddress(address: string): boolean {
@@ -24,13 +35,12 @@ export function mediaUrl(value: string): URL {
 export async function resolveTrack(track: Track, signal: AbortSignal): Promise<ResolvedTrack> {
   const query = track.query.trim();
   if (!/^https?:\/\//iu.test(query)) return searchAudius(query, signal);
-  if (/^https?:\/\//iu.test(query)) {
-    const url = mediaUrl(query);
-    if (!['youtube.com','www.youtube.com','music.youtube.com','youtu.be'].includes(url.hostname)) return { title: track.title, url: url.href };
-  }
-  const target = query;
+  const url = mediaUrl(query);
+  if (!youtubeHosts.includes(url.hostname)) return { title: track.title, url: url.href };
+  const target = youtubePage(url.href);
+  if (!target) throw new MusicPlaybackError('source', 'invalid_youtube_page');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.YTDLP_PATH || 'yt-dlp', ['--ignore-config', '--force-ipv4', '--no-playlist', '--no-warnings', '--no-progress', '--skip-download', '--dump-single-json', '--format', 'bestaudio/best', '--js-runtimes', 'node', '--', target], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
+    const child = spawn(process.env.YTDLP_PATH || 'yt-dlp', ['--ignore-config', '--no-plugin-dirs', '--force-ipv4', '--no-playlist', '--no-warnings', '--no-progress', '--skip-download', '--dump-single-json', '--format', 'bestaudio/best', '--js-runtimes', 'node', '--', target], { env: musicProcessEnv(), windowsHide: true, stdio: ['ignore','pipe','pipe'] });
     let output = '', stderrTail = '', finished = false;
     const finish = (error?: Error, value?: ResolvedTrack) => {
       if (finished) return; finished = true; clearTimeout(timer); signal.removeEventListener('abort', abort);
@@ -108,14 +118,22 @@ export function audioHeaders(value: Record<string, unknown> | undefined): Record
 
 export function youtubePage(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  try { const url = mediaUrl(value); return ['www.youtube.com', 'youtube.com', 'music.youtube.com', 'youtu.be'].includes(url.hostname) ? url.href : undefined; } catch { return undefined; }
+  try {
+    const url = mediaUrl(value);
+    if (!youtubeHosts.includes(url.hostname)) return undefined;
+    const videoId = url.hostname === 'youtu.be' ? /^\/([^/]+)\/?$/u.exec(url.pathname)?.[1]
+      : url.pathname === '/watch' ? url.searchParams.get('v')
+      : /^\/(?:shorts|live|embed)\/([^/]+)\/?$/u.exec(url.pathname)?.[1];
+    if (!videoId || !/^[\w-]{11}$/u.test(videoId)) return undefined;
+    return `https://www.youtube.com/watch?v=${videoId}`;
+  } catch { return undefined; }
 }
 export async function openTrackMedia(track: ResolvedTrack, signal: AbortSignal): Promise<Readable> {
   if (!track.webpageUrl) return openMedia(track.url, signal, 0, track.headers);
   const page = youtubePage(track.webpageUrl);
   if (!page) throw new MusicPlaybackError('source', 'invalid_youtube_page');
   return new Promise<Readable>((resolve, reject) => {
-    const child = spawn(process.env.YTDLP_PATH || 'yt-dlp', ['--ignore-config', '--force-ipv4', '--no-playlist', '--no-warnings', '--no-progress', '--format', 'bestaudio/best', '--js-runtimes', 'node', '--output', '-', '--', page], { windowsHide: true, stdio: ['ignore','pipe','pipe'] });
+    const child = spawn(process.env.YTDLP_PATH || 'yt-dlp', ['--ignore-config', '--no-plugin-dirs', '--force-ipv4', '--no-playlist', '--no-warnings', '--no-progress', '--format', 'bestaudio/best', '--js-runtimes', 'node', '--output', '-', '--', page], { env: musicProcessEnv(), windowsHide: true, stdio: ['ignore','pipe','pipe'] });
     const output = new PassThrough(); output.on('error', () => {});
     let started = false, finished = false, bytes = 0, stderrTail = '';
     let timer: ReturnType<typeof setTimeout>;

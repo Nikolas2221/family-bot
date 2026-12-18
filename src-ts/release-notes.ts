@@ -1,6 +1,15 @@
 import type { ReleaseNoteGroups } from './types';
 
 export const releaseNotes: Record<string, ReleaseNoteGroups> = {
+  '1.10.5': {
+    added: [],
+    updated: [],
+    fixed: [
+      'музыкальные процессы запускаются без токенов бота, а загрузчик YouTube принимает только ссылки на отдельные видео',
+      'очередь скрывает исходные аудиоссылки и их временные ключи доступа',
+      'Docker собирается из заданного списка файлов, без локальных данных и экспортов'
+    ]
+  },
   '1.10.4': {
     added: [],
     updated: [],

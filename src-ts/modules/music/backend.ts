@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import type { Guild } from 'discord.js';
 import { joinVoiceChannel, createAudioPlayer, createAudioResource, entersState, VoiceConnectionStatus, AudioPlayerStatus, StreamType, NoSubscriberBehavior } from '@discordjs/voice';
 import type { MusicBackend } from './manager';
-import { openTrackMedia, type ResolvedTrack } from './sources';
+import { musicProcessEnv, openTrackMedia, type ResolvedTrack } from './sources';
 type Connection = ReturnType<typeof joinVoiceChannel>;
 type Player = ReturnType<typeof createAudioPlayer>;
 interface Playback { channelId: string; connection: Connection; player: Player; cancel?: (error?: Error) => void }
@@ -31,7 +31,7 @@ export class DiscordMusicBackend implements MusicBackend {
     await entersState(session.connection, VoiceConnectionStatus.Ready, AbortSignal.any([signal, AbortSignal.timeout(15000)])).catch(() => { throw new MusicPlaybackError('voice', session!.connection.state.status); });
     const input = await openTrackMedia(track, signal).catch(error => { throw error instanceof MusicPlaybackError ? error : new MusicPlaybackError('source'); });
     if (signal.aborted) { input.destroy(); throw Error('Воспроизведение отменено.'); }
-    const ffmpeg = spawn(process.env.FFMPEG_PATH || 'ffmpeg', ['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','pipe','-i','pipe:0','-vn','-f','s16le','-ar','48000','-ac','2','pipe:1'], { windowsHide: true, stdio: ['pipe','pipe','pipe'] });
+    const ffmpeg = spawn(process.env.FFMPEG_PATH || 'ffmpeg', ['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','pipe','-i','pipe:0','-vn','-f','s16le','-ar','48000','-ac','2','pipe:1'], { env: musicProcessEnv(), windowsHide: true, stdio: ['pipe','pipe','pipe'] });
     const playback = session;
     await new Promise<void>((resolve, reject) => {
       let settled = false, didPlay = false;
