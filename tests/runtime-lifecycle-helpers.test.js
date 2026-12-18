@@ -192,7 +192,6 @@ async function main() {
   assert.equal(voiceSessions.size, 0);
   assert.equal(persistedVoice.get('user-1:voice-1'), 61);
   Date.now = originalNow;
-
   await helper.doPanelUpdate('guild-1', true);
   assert.equal(sentMessages.length, 1);
   assert.equal(panelIds.get('guild-1'), 'panel-1');
@@ -211,6 +210,27 @@ async function main() {
   assert.equal(sentRankDm.length, 1);
   assert.equal(sentRankDm[0].memberId, 'user-1');
   assert.equal(editedMessages.length, 2);
+
+  offlineFamilyMember.presence.status = 'online';
+  await helper.doPanelUpdate('guild-1', true);
+  assert.equal(renamedChannels.length, 2, 'forced panel refresh cannot bypass the counter cooldown');
+  const afterCooldown = originalNow() + 10 * 60 * 1000;
+  try {
+    Date.now = () => afterCooldown;
+    await helper.doPanelUpdate('guild-1', true);
+  } finally {
+    Date.now = originalNow;
+  }
+  assert.equal(renamedChannels.length, 3, 'the latest count is applied after the cooldown');
+  assert.equal(counterChannels.get(FAMILY_STATS_ONLINE_CHANNEL_ID).name, '🍷・Online: 2');
+
+  messageStore.get('panel-1').edit = async () => { throw Object.assign(Error('limited'), { status: 429 }); };
+  await helper.doPanelUpdate('guild-1', true);
+  assert.equal(sentMessages.length, 1, 'a temporary edit failure cannot recreate the panel');
+  assert.equal(panelIds.get('guild-1'), 'panel-1');
+  channel.messages.fetch = async () => { throw Object.assign(Error('deleted'), { code: 10008 }); };
+  await helper.doPanelUpdate('guild-1', true);
+  assert.equal(sentMessages.length, 2, 'a definitively deleted panel is replaced');
 }
 
 if (require.main === module) {

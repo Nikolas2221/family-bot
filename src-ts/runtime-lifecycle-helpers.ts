@@ -1,3 +1,4 @@
+import { RESTJSONErrorCodes } from 'discord.js';
 import type { AutoRanksConfig, GuildStorageContext, StorageApi } from './types';
 
 interface VoiceSessionState {
@@ -42,7 +43,6 @@ interface GuildLike {
     cache?: {
       get(id: string): CounterChannelLike | undefined;
     };
-    fetch?(id: string): Promise<CounterChannelLike | null>;
   };
 }
 
@@ -96,6 +96,7 @@ interface PanelState {
 export const FAMILY_STATS_ROLE_ID_FALLBACK = '1522317438228627528';
 export const FAMILY_STATS_MEMBERS_CHANNEL_ID = '1517564214968057997';
 export const FAMILY_STATS_ONLINE_CHANNEL_ID = '1517564214968058000';
+const COUNTER_RENAME_INTERVAL_MS = 10 * 60 * 1000;
 
 function getFamilyStatsRoleId(): string {
   return (
@@ -123,29 +124,6 @@ function hasRole(member: GuildMemberLike, roleId: string): boolean {
 function isVisibleOnline(member: GuildMemberLike): boolean {
   const status = member.presence?.status || 'offline';
   return status === 'online' || status === 'idle' || status === 'dnd';
-}
-
-async function fetchCounterChannel(guild: GuildLike, channelId: string): Promise<CounterChannelLike | null> {
-  const cached = guild.channels?.cache?.get?.(channelId);
-  if (cached?.setName) return cached;
-
-  const fetched = await guild.channels?.fetch?.(channelId).catch(() => null);
-  return fetched?.setName ? fetched : null;
-}
-
-async function renameCounterChannel(
-  guild: GuildLike,
-  channelId: string,
-  label: 'Members' | 'Online',
-  count: number
-): Promise<void> {
-  const channel = await fetchCounterChannel(guild, channelId);
-  if (!channel) return;
-
-  const nextName = formatCounterChannelName(channel.name, label, count);
-  if (nextName === channel.name) return;
-
-  await channel.setName(nextName, 'KLAIZ stats counter update');
 }
 
 interface LifecycleRuntimeHelpersOptions {
@@ -199,6 +177,7 @@ export function createRuntimeLifecycleHelpers(options: LifecycleRuntimeHelpersOp
   } = options;
 
   const panelUpdateStates = new Map<string, PanelState>();
+  const counterRenameAfter = new Map<string, number>();
   const autoRankSyncInProgress = new Set<string>();
 
   function getPanelUpdateState(guildId: string): PanelState {
@@ -296,7 +275,10 @@ export function createRuntimeLifecycleHelpers(options: LifecycleRuntimeHelpersOp
         try {
           const message = await channel.messages.fetch(panelMessageId);
           await message.edit({ embeds: familyEmbeds, components: embeds.panelButtons(), content: '' });
-        } catch {
+        } catch (error) {
+          if (!error || typeof error !== 'object' || !('code' in error) || error.code !== RESTJSONErrorCodes.UnknownMessage) {
+            throw error;
+          }
           const message = await channel.send({ embeds: familyEmbeds, components: embeds.panelButtons(), content: '' });
           storage.setGuildPanelMessageId(guild.id, message.id, resolvedFixedMessageId);
           console.log('Скопируй MESSAGE_ID:', message.id);
@@ -325,6 +307,17 @@ export function createRuntimeLifecycleHelpers(options: LifecycleRuntimeHelpersOp
     const roleId = getFamilyStatsRoleId();
     if (!roleId) return;
 
+    const now = Date.now();
+    const counters = [
+      [FAMILY_STATS_MEMBERS_CHANNEL_ID, 'Members'],
+      [FAMILY_STATS_ONLINE_CHANNEL_ID, 'Online']
+    ] as const;
+    const dueCounters = counters.filter(([id]) =>
+      guild.channels?.cache?.get(id)?.setName && now >= (counterRenameAfter.get(id) ?? 0)
+    );
+    if (!dueCounters.length) return;
+    for (const [id] of dueCounters) counterRenameAfter.set(id, now + COUNTER_RENAME_INTERVAL_MS);
+
     await guild.members.fetch().catch(() => null);
 
     const familyMembers = Array.from(guild.members.cache.values()).filter(
@@ -332,8 +325,17 @@ export function createRuntimeLifecycleHelpers(options: LifecycleRuntimeHelpersOp
     );
     const onlineMembers = familyMembers.filter(isVisibleOnline);
 
-    await renameCounterChannel(guild, FAMILY_STATS_MEMBERS_CHANNEL_ID, 'Members', familyMembers.length);
-    await renameCounterChannel(guild, FAMILY_STATS_ONLINE_CHANNEL_ID, 'Online', onlineMembers.length);
+    await Promise.all(dueCounters.map(async ([id, label]) => {
+      const channel = guild.channels?.cache?.get(id);
+      if (!channel?.setName) return;
+      const count = label === 'Members' ? familyMembers.length : onlineMembers.length;
+      const nextName = formatCounterChannelName(channel.name, label, count);
+      if (nextName === channel.name) return;
+
+      await channel.setName(nextName, 'KLAIZ stats counter update').catch((error) => {
+        console.error(`Ошибка обновления статистики канала ${id}:`, error);
+      });
+    }));
   }
 
   async function doPanelUpdateAll(force = false): Promise<void> {

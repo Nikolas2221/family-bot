@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 
 const { createServerBackupService } = require('../dist-ts/services/server-backups');
+const { setImmediate } = require('node:timers/promises');
 
 function buildGuild(id) {
   return {
@@ -18,11 +19,11 @@ function buildGuild(id) {
   };
 }
 
-function buildService() {
+function buildService(guilds = []) {
   return createServerBackupService({
     client: {
       guilds: {
-        cache: new Map()
+        cache: new Map(guilds.map(guild => [guild.id, guild]))
       }
     },
     config: {
@@ -99,6 +100,25 @@ async function main() {
       assert.equal((await buildService().createBackup(firstGuild)).ok, false);
       assert.deepEqual(calls, [['https://api.github.com/repos/owner/repo', undefined]]);
     }
+    const inaccessibleCalls = [];
+    global.fetch = async (url, options) => {
+      inaccessibleCalls.push([url, options?.method]);
+      return new Response('Not Found', { status: 404 });
+    };
+    const inaccessible = buildService([firstGuild, secondGuild]);
+    try {
+      inaccessible.startAutoBackups();
+      await setImmediate();
+      assert.deepEqual(inaccessibleCalls, [['https://api.github.com/repos/owner/repo', undefined]]);
+      const manualRetry = await inaccessible.createBackup(secondGuild);
+      assert.equal(manualRetry.ok, false);
+      assert.match(manualRetry.error, /404.*GITHUB_BACKUP_OWNER.*GITHUB_BACKUP_REPO.*GITHUB_BACKUP_TOKEN/u);
+      assert.deepEqual(inaccessibleCalls[1], inaccessibleCalls[0]);
+      assert.equal(inaccessibleCalls.length, 2);
+    } finally {
+      inaccessible.stopAutoBackups();
+    }
+
     let rejectedCalls = 0;
     global.fetch = async () => { rejectedCalls++; return { ok: false, status: 401, text: async () => 'Bad credentials' }; };
     const rejected = buildService();

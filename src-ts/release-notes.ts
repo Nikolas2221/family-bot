@@ -1,6 +1,15 @@
 import type { ReleaseNoteGroups } from './types';
 
 export const releaseNotes: Record<string, ReleaseNoteGroups> = {
+  '1.10.4': {
+    added: [],
+    updated: [],
+    fixed: [
+      'счётчики каналов Discord обновляются не чаще раза в десять минут, а временный сбой не дублирует панель семьи',
+      'журнал ограничений Discord показывает тип запроса и время ожидания, если API его указал',
+      'ошибка GitHub 404 подсказывает, как восстановить доступ к бэкапам, и останавливает повторы в текущей серии'
+    ]
+  },
   '1.10.3': {
     added: [],
     updated: [],

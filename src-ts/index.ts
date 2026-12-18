@@ -1870,13 +1870,21 @@ function armStartupWatch(): void {
   });
 }
 client.rest.on('response', (request, response) => {
+  const isGlobal = response.headers.get('x-ratelimit-global') === 'true';
+  const retryAfter = response.headers.get('retry-after');
   if ([401, 403, 429].includes(response.status)) {
-    console.warn(`[discord-rest] HTTP ${response.status}; method=${request.method}; global=${response.headers.get('x-ratelimit-global') === 'true'}.`);
+    const route = /^\/channels\/\d+$/.test(request.path) ? 'channel'
+      : /^\/channels\/\d+\/messages(?:\/\d+)?$/.test(request.path) ? 'message'
+      : /^\/webhooks\//.test(request.path) ? 'webhook'
+      : /^\/guilds\/\d+\/members\//.test(request.path) ? 'member'
+      : 'other';
+    const retry = retryAfter ? `; retryAfterMs=${retryAfterMs(retryAfter)}` : '';
+    console.warn(`[discord-rest] HTTP ${response.status}; method=${request.method}; route=${route}; global=${isGlobal}${retry}.`);
   }
   if (response.status !== 429) return;
   const isHtmlBlock = response.headers.get('content-type')?.includes('text/html');
-  if (!isHtmlBlock && response.headers.get('x-ratelimit-global') !== 'true') return;
-  discordRateLimit.defer(retryAfterMs(response.headers.get('retry-after')));
+  if (!isHtmlBlock && !isGlobal) return;
+  discordRateLimit.defer(retryAfterMs(retryAfter));
   client.rest.globalRemaining = 0;
   client.rest.globalReset = Math.max(client.rest.globalReset, discordRateLimit.deadline());
   stopStartupWatch();

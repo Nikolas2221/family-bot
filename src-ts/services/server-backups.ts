@@ -19,7 +19,10 @@ type BackupResult = {
   url?: string;
   error?: string;
   skipped?: boolean;
+  repositoryInaccessible?: boolean;
 };
+
+class BackupRepositoryInaccessibleError extends Error {}
 
 function safeName(value: unknown): string {
   return String(value || '').trim().replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'backup';
@@ -199,6 +202,9 @@ export function createServerBackupService({ client, config }: { client: any; con
       signal: AbortSignal.timeout(15000), redirect: 'error', headers
     });
     if (repository.status === 401) rejectBackupToken();
+    if (repository.status === 404) {
+      throw new BackupRepositoryInaccessibleError('GitHub HTTP 404: проверьте GITHUB_BACKUP_OWNER и GITHUB_BACKUP_REPO в Railway, а также доступ GITHUB_BACKUP_TOKEN к этому приватному репозиторию. Backup не отправлен.');
+    }
     if (!repository.ok) throw Error(`Не удалось проверить видимость репозитория GitHub (HTTP ${repository.status}). Backup не отправлен.`);
     const metadata = await repository.json();
     if (metadata?.private !== true || metadata?.visibility !== 'private') {
@@ -261,8 +267,8 @@ export function createServerBackupService({ client, config }: { client: any; con
       return { ok: true, id: backupId, path: filePath, url: uploaded.url };
     } catch (error: any) {
       lastError = error?.message || 'Unknown backup error.';
-      console.warn('Server backup failed:', lastError);
-      return { ok: false, error: error?.message || 'Unknown backup error.' };
+      console.warn(`Server backup failed for ${guildId}:`, lastError);
+      return { ok: false, error: lastError, repositoryInaccessible: error instanceof BackupRepositoryInaccessibleError };
     } finally {
       inProgressGuilds.delete(guildId);
     }
@@ -446,11 +452,9 @@ export function createServerBackupService({ client, config }: { client: any; con
         for (const guild of client.guilds.cache.values()) {
           if (authenticationFailed) break;
           const result = await createBackup(guild, reason);
-          if (authenticationFailed) break;
+          if (authenticationFailed || result.repositoryInaccessible) break;
           if (!result.ok && result.skipped) {
             console.warn(`Auto server backup skipped for ${guild.id}: ${result.error}`);
-          } else if (!result.ok) {
-            console.error(`Auto server backup failed for ${guild.id}:`, result.error);
           }
         }
       }).catch(error => {
