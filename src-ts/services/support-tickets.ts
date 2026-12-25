@@ -22,6 +22,7 @@ export interface SupportTicketService {
   handleInteraction(interaction: any): Promise<boolean>;
   findByChannel(channelId: string): SupportTicketRecord | null;
   findOpenByUser(guildId: string, userId: string): SupportTicketRecord[];
+  reconcile(): Promise<void>;
 }
 
 function isAdministrator(member: any): boolean {
@@ -66,6 +67,7 @@ export function createSupportTicketService(options: {
   const { storage, client, config } = options;
   const now = options.now || (() => new Date());
   const creationLocks = new Set<string>();
+  const closingChannels = new Set<string>();
 
   function tickets(): SupportTicketRecord[] {
     const store = storage.getStore();
@@ -80,6 +82,29 @@ export function createSupportTicketService(options: {
 
   function findOpenByUser(guildId: string, userId: string): SupportTicketRecord[] {
     return tickets().filter(ticket => ticket.guildId === guildId && ticket.userId === userId && ticket.status === 'open');
+  }
+
+  // Only Discord's explicit answer counts: an outage must not close live tickets.
+  async function channelIsGone(guild: any, channelId: string): Promise<boolean> {
+    if (guild.channels.cache.has(channelId)) return false;
+    return guild.channels.fetch(channelId).then(() => false, (error: { code?: unknown }) => error?.code === 10003);
+  }
+
+  async function closeIfChannelGone(guild: any, ticket: SupportTicketRecord): Promise<boolean> {
+    if (!await channelIsGone(guild, ticket.channelId)) return false;
+    ticket.status = 'closed';
+    ticket.closedAt = now().toISOString();
+    ticket.closeReason = 'Канал тикета удалён вручную';
+    delete storage.getStore().supportTicketCooldowns[`${ticket.guildId}:${ticket.userId}`];
+    storage.save();
+    return true;
+  }
+
+  async function findBlockingTickets(guild: any, userId: string): Promise<SupportTicketRecord[]> {
+    const open = findOpenByUser(guild.id, userId);
+    if (open.length < config.maxOpenPerUser) return open;
+    for (const ticket of open) await closeIfChannelGone(guild, ticket);
+    return findOpenByUser(guild.id, userId);
   }
 
   function isStaff(member: any): boolean {
@@ -131,7 +156,7 @@ export function createSupportTicketService(options: {
       await interaction.reply({ content: setupError, flags: MessageFlags.Ephemeral });
       return;
     }
-    const existing = findOpenByUser(interaction.guild.id, interaction.user.id);
+    const existing = await findBlockingTickets(interaction.guild, interaction.user.id);
     if (existing.length >= config.maxOpenPerUser) {
       await interaction.reply({ content: `У тебя уже есть открытый тикет: <#${existing[0].channelId}>`, flags: MessageFlags.Ephemeral });
       return;
@@ -164,7 +189,7 @@ export function createSupportTicketService(options: {
         await interaction.editReply({ content: setupError });
         return;
       }
-      const open = findOpenByUser(guild.id, interaction.user.id);
+      const open = await findBlockingTickets(guild, interaction.user.id);
       if (open.length >= config.maxOpenPerUser) {
         await interaction.editReply({ content: `У тебя уже есть открытый тикет: <#${open[0].channelId}>` });
         return;
@@ -364,6 +389,45 @@ export function createSupportTicketService(options: {
     }
   }
 
+  async function logClosedTicket(guild: any, channel: any, ticket: SupportTicketRecord): Promise<void> {
+    if (ticket.closeLogged) return;
+    const closedAt = ticket.closedAt || now().toISOString();
+    const transcript = await createTranscript(channel);
+    const logPayload: any = {
+      embeds: [buildTicketLog('🔒 Тикет закрыт', [
+        { name: 'Создатель тикета', value: `<@${ticket.userId}>`, inline: true },
+        { name: 'Закрыл', value: ticket.closedBy ? `<@${ticket.closedBy}>` : 'Не указано', inline: true },
+        { name: 'Канал', value: ticket.channelName, inline: true },
+        { name: 'Причина', value: ticket.closeReason || 'Не указана' },
+        { name: 'Дата создания', value: new Date(ticket.createdAt).toLocaleString('ru-RU'), inline: true },
+        { name: 'Дата закрытия', value: new Date(closedAt).toLocaleString('ru-RU'), inline: true },
+        { name: 'Время обработки', value: durationLabel(ticket.createdAt, closedAt) }
+      ], 0xe74c3c)]
+    };
+    if (transcript) logPayload.files = [{ attachment: transcript, name: `transcript-${ticket.channelId}.txt` }];
+    await sendLog(guild, logPayload);
+    ticket.closeLogged = true;
+    storage.save();
+  }
+
+  // A restart can interrupt closing after the record is saved but before the channel is deleted.
+  async function reconcile(): Promise<void> {
+    for (const ticket of [...tickets()]) {
+      const guild = client.guilds.cache.get(ticket.guildId);
+      if (!guild || guild.available === false) continue;
+      if (ticket.status === 'open') {
+        await closeIfChannelGone(guild, ticket);
+        continue;
+      }
+      const channel = guild.channels.cache.get(ticket.channelId);
+      if (!channel || closingChannels.has(ticket.channelId)) continue;
+      await logClosedTicket(guild, channel, ticket);
+      await channel.delete('Support ticket was closed before a restart').catch((error: unknown) => {
+        console.warn('Support ticket channel deletion failed:', error);
+      });
+    }
+  }
+
   async function closeTicket(interaction: any, reason: string): Promise<void> {
     const ticket = requireOpenTicket(interaction);
     if (!ticket) {
@@ -374,6 +438,7 @@ export function createSupportTicketService(options: {
       await interaction.reply({ content: 'Ты не можешь закрыть этот тикет.', flags: MessageFlags.Ephemeral });
       return;
     }
+    closingChannels.add(ticket.channelId);
     await interaction.deferReply();
     const closedAt = now().toISOString();
     ticket.status = 'closed';
@@ -384,24 +449,11 @@ export function createSupportTicketService(options: {
     storage.save();
     await updateTicketMessage(interaction.channel, ticket);
     await interaction.editReply({ content: `Тикет будет закрыт через ${config.deleteDelaySeconds} секунд.` });
-    const transcript = await createTranscript(interaction.channel);
-    const logPayload: any = {
-      embeds: [buildTicketLog('🔒 Тикет закрыт', [
-        { name: 'Создатель тикета', value: `<@${ticket.userId}>`, inline: true },
-        { name: 'Закрыл', value: `<@${interaction.user.id}>`, inline: true },
-        { name: 'Канал', value: ticket.channelName, inline: true },
-        { name: 'Причина', value: ticket.closeReason },
-        { name: 'Дата создания', value: new Date(ticket.createdAt).toLocaleString('ru-RU'), inline: true },
-        { name: 'Дата закрытия', value: new Date(closedAt).toLocaleString('ru-RU'), inline: true },
-        { name: 'Время обработки', value: durationLabel(ticket.createdAt, closedAt) }
-      ], 0xe74c3c)]
-    };
-    if (transcript) logPayload.files = [{ attachment: transcript, name: `transcript-${ticket.channelId}.txt` }];
-    await sendLog(interaction.guild, logPayload);
+    await logClosedTicket(interaction.guild, interaction.channel, ticket);
     setTimeout(() => {
       void interaction.channel.delete(`Support ticket closed by ${interaction.user.id}`).catch((error: unknown) => {
         console.warn('Support ticket channel deletion failed:', error);
-      });
+      }).finally(() => closingChannels.delete(ticket.channelId));
     }, config.deleteDelaySeconds * 1000);
   }
 
@@ -524,7 +576,7 @@ export function createSupportTicketService(options: {
     return false;
   }
 
-  return { handleInteraction, findByChannel, findOpenByUser };
+  return { handleInteraction, findByChannel, findOpenByUser, reconcile };
 }
 
 export { durationLabel, parseUserId, safeChannelName };

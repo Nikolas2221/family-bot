@@ -14,6 +14,7 @@ async function main() {
   await require('./operations.test').main();
   await require('./audit-regressions.test').main();
   await require('./guard-budget-cleanup.test').main();
+  await require('./moderation-recovery.test').main();
   await require('./music.test').main();
   await require('./music-stream.test').main();
   await require('./music-audius.test').main();

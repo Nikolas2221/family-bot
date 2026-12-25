@@ -795,6 +795,7 @@ export interface StoreState {
   announcements: AnnouncementRecord[];
   supportTickets: SupportTicketRecord[];
   supportTicketCooldowns: Record<string, number>;
+  lockdowns?: Record<string, LockdownRecord>;
   afkPanels: Record<string, AfkPanelRecord>;
   afkRequests: AfkRequestRecord[];
   cooldowns: Record<string, number>;
@@ -839,7 +840,21 @@ export interface AfkRequestRecord {
   reviewedBy: string | null;
   reviewedByName?: string | null;
   declineReason: string | null;
+  roleExpiredAt?: string;
   source?: 'modal' | 'message';
+}
+
+export interface LockdownChannelSnapshot {
+  permissions: Record<string, boolean | null>;
+  slowmodeSeconds: number;
+}
+
+export interface LockdownRecord {
+  active: boolean;
+  actorId: string;
+  slowmodeSeconds: number;
+  updatedAt: number;
+  channels: Record<string, LockdownChannelSnapshot>;
 }
 
 export interface SupportTicketRecord {
@@ -856,6 +871,7 @@ export interface SupportTicketRecord {
   closedAt: string | null;
   closedBy: string | null;
   closeReason: string | null;
+  closeLogged?: boolean;
   firstMessageId?: string;
   addedUserIds?: string[];
 }

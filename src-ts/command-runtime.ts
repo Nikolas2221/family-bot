@@ -6,7 +6,7 @@ import { explainDiscordError } from './services/discord-errors';
 import { canSendDiscordAnnouncement, formatAnnouncementResultMessage } from './services/announcements';
 import { applyCardStyle, CARD_CATEGORIES } from './card-style';
 import { buildDiscordOnlineMembersText } from './services/online-members';
-import { setActiveLockdown } from './services/security-lockdown';
+import { applyServerLockdown } from './services/security-lockdown';
 import { formatUnsafeRoleMessage, getUnsafeAssignableRoleReasonAsync, getUnsafeAssignableRoleReason } from './role-safety';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { buildFamilyCabinetActionsEmbed } from './modules/familyCabinet';
@@ -98,60 +98,6 @@ function pruneLawCooldowns(now = Date.now()): void {
       lawCooldowns.delete(key);
     }
   }
-}
-
-function isLockdownTargetChannel(channel: any): boolean {
-  return [
-    ChannelType.GuildText,
-    ChannelType.GuildAnnouncement,
-    ChannelType.GuildForum
-  ].includes(channel?.type);
-}
-
-function buildLockdownOverwrite(locked: boolean): Record<string, boolean | null> {
-  const value = locked ? false : null;
-  return {
-    SendMessages: value,
-    SendMessagesInThreads: value,
-    CreatePublicThreads: value,
-    CreatePrivateThreads: value,
-    AddReactions: value,
-    CreateInstantInvite: value
-  };
-}
-
-async function applyServerLockdown(guild: any, locked: boolean, actorId: string, slowmodeSeconds: number): Promise<{ touched: number; failed: number }> {
-  const fetched = await guild.channels.fetch?.().catch(() => null);
-  const channels: any[] = fetched?.values ? Array.from(fetched.values()) as any[] : Array.from(guild.channels.cache.values()) as any[];
-  const overwrite = buildLockdownOverwrite(locked);
-  const reason = `${locked ? 'Emergency lockdown' : 'Emergency unlock'} by ${actorId}`;
-  let touched = 0;
-  let failed = 0;
-
-  for (const channel of channels) {
-    if (!isLockdownTargetChannel(channel)) continue;
-
-    const overwriteOk = await channel.permissionOverwrites?.edit?.(guild.roles.everyone, overwrite, { reason })
-      .then(() => true)
-      .catch(() => false);
-    const slowmodeOk = typeof channel.setRateLimitPerUser === 'function'
-      ? await channel.setRateLimitPerUser(locked ? slowmodeSeconds : 0, reason).then(() => true).catch(() => false)
-      : true;
-
-    if (overwriteOk || slowmodeOk) {
-      touched += 1;
-    } else {
-      failed += 1;
-    }
-  }
-
-  setActiveLockdown(guild.id, locked ? {
-    actorId,
-    slowmodeSeconds,
-    updatedAt: Date.now()
-  } : null);
-
-  return { touched, failed };
 }
 
 async function buildSecurityCheckLines(guild: any): Promise<string[]> {
@@ -1474,6 +1420,13 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       return true;
     }
 
+    const { ownerId } = interaction.guild;
+    if (member.id === ownerId || member.id === interaction.user.id
+      || (interaction.user.id !== ownerId && !(Number(interaction.member?.roles?.highest?.position) > Number(member.roles.highest?.position)))) {
+      await replyAndAutoDelete(interaction, { content: 'Нельзя изменить mute этого участника: проверь иерархию ролей.' });
+      return true;
+    }
+
     if (interaction.commandName === 'mute') {
       const muteRole = interaction.guild.roles.cache.get(settings.muteRoleId)
         || await interaction.guild.roles.fetch(settings.muteRoleId).catch(() => null);
@@ -1546,7 +1499,8 @@ async function handleCommandRuntimeInner(interaction: any, options: CommandRunti
       `Модератор: <@${interaction.user.id}> (${interaction.user.id})`,
       `Каналов обработано: ${result.touched}`,
       `Ошибок: ${result.failed}`,
-      locked ? `Slowmode: ${slowmodeSeconds} сек.` : 'Slowmode: снят'
+      locked ? `Slowmode: ${slowmodeSeconds} сек.` : 'Права и slowmode: возвращены прежние',
+      ...(result.unknownBefore ? ['Прежние права не были сохранены. Проверь каналы только для чтения, например правила и новости.'] : [])
     ].join('\n');
 
     await sendSecurityLog(interaction.guild, text).catch(() => null);

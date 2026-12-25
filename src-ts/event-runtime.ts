@@ -11,7 +11,7 @@ const searchWeb = createWebSearch(() => process.env.TAVILY_API_KEY);
 let actionJournal: ActionJournal | undefined;
 export function configureActionJournal(journal: ActionJournal | undefined): void { actionJournal = journal; }
 import { assessInactivity, explainInactivity } from './activity-policy';
-import { getActiveLockdown } from './services/security-lockdown';
+import { lockNewChannel } from './services/security-lockdown';
 import { getUnsafeAssignableRoleReasonAsync } from './role-safety';
 import {
   appendBrainAudit,
@@ -667,43 +667,12 @@ async function reportSecurityAlert(
   }).catch(() => null);
 }
 
-function isLockdownTargetChannel(channel: ChannelLike | null | undefined): boolean {
-  return [
-    ChannelType.GuildText,
-    ChannelType.GuildAnnouncement,
-    ChannelType.GuildForum
-  ].includes(channel?.type as any);
-}
-
-function buildLockdownOverwrite(): Record<string, boolean> {
-  return {
-    SendMessages: false,
-    SendMessagesInThreads: false,
-    CreatePublicThreads: false,
-    CreatePrivateThreads: false,
-    AddReactions: false,
-    CreateInstantInvite: false
-  };
-}
-
 async function applyActiveLockdownToNewChannel(
   channel: ChannelLike,
   options: Pick<EventRuntimeOptions, 'sendSecurityLog' | 'notifyTelegramSecurityAlert'>
 ): Promise<void> {
   const guild = channel.guild;
-  if (!guild || !isLockdownTargetChannel(channel)) return;
-  const state = getActiveLockdown(guild.id);
-  if (!state) return;
-
-  const reason = `Emergency lockdown active by ${state.actorId}`;
-  const overwriteOk = await channel.permissionOverwrites?.edit?.(guild.roles.everyone || guild.id, buildLockdownOverwrite(), { reason })
-    .then(() => true)
-    .catch(() => false);
-  const slowmodeOk = typeof channel.setRateLimitPerUser === 'function'
-    ? await channel.setRateLimitPerUser(state.slowmodeSeconds, reason).then(() => true).catch(() => false)
-    : true;
-
-  if (overwriteOk || slowmodeOk) return;
+  if (!guild || await lockNewChannel(channel) !== false) return;
   await reportSecurityAlert(guild, {
     title: '🚨 Security: lockdown не применился к новому каналу',
     content: `Канал: <#${channel.id}> (${channel.id})\nПроверь права бота Manage Channels.`

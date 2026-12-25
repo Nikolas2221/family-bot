@@ -39,8 +39,9 @@ import { createTicketService } from './services/tickets';
 import { canSendDiscordAnnouncement, createAnnouncementService } from './services/announcements';
 import { createLawService } from './services/law';
 import { createDeepSeekService, createOpenRouterChatCompletion } from './services/deepseek';
+import { configureLockdownStorage } from './services/security-lockdown';
 import { createSupportTicketService } from './services/support-tickets';
-import { createAfkLeaveService } from './services/afk-leave';
+import { afkDayStart, afkLeaveEnd, createAfkLeaveService } from './services/afk-leave';
 import { createReportRequestService } from './services/report-requests';
 import { createMediaShareService } from './services/media-share';
 import { createServerBackupService } from './services/server-backups';
@@ -192,6 +193,7 @@ const deepSeekService = createDeepSeekService({
   fetchImpl: budgetedFetch
 });
 const lawService = createLawService(deepSeekService.enabled ? deepSeekService : null);
+configureLockdownStorage(storage);
 const supportTicketService = createSupportTicketService({ storage, client, config: config.supportTickets });
 const reportRequestService = createReportRequestService({
   database,
@@ -1459,9 +1461,7 @@ async function runRolelessCleanupDetailed(guildId: any, reason = 'interval', opt
 
   const { channels } = resolveGuildSettings(guildId);
   const logChannel = await fetchTextChannel(guild, channels.logs);
-  if (!logChannel) return;
-
-  await logChannel.send({
+  await logChannel?.send({
     embeds: [
       buildMaintenanceEmbed({
         title: 'Еженедельная очистка без ролей',
@@ -1472,6 +1472,7 @@ async function runRolelessCleanupDetailed(guildId: any, reason = 'interval', opt
       })
     ]
   }).catch(() => {});
+  return { skipped: false, kicked, failed };
 }
 
 async function runAfkWarnings(guildId: any) {
@@ -1556,8 +1557,17 @@ async function recoverApplicationDeliveries(): Promise<void> {
 const applicationRecoveryTimer = setInterval(() => { void trackWork(recoverApplicationDeliveries); }, 60000);
 applicationRecoveryTimer.unref();
 
+async function runRecordMaintenance(): Promise<void> {
+  if (!client.isReady()) return;
+  await supportTicketService.reconcile().catch((error: unknown) => console.warn('Support ticket reconciliation failed:', error));
+  await afkLeaveService.expireLeaves().catch((error: unknown) => console.warn('AFK leave expiry failed:', error));
+}
+const recordMaintenanceTimer = setInterval(() => { void trackWork(runRecordMaintenance); }, 3600000);
+recordMaintenanceTimer.unref();
+
 client.once('clientReady', () => {
   void recoverApplicationDeliveries();
+  void trackWork(runRecordMaintenance);
   serverBackupService.startAutoBackups();
   familyCabinetService.startAutoSync();
   voiceRoomsService.reconcileAll().catch((error: unknown) => {
@@ -1567,9 +1577,8 @@ client.once('clientReady', () => {
 
 function isActivityExempt(guildId: string, userId: string): boolean {
   return storage.getStore().afkRequests.some((request: import('./types').AfkRequestRecord) => {
-    const date = (value: string) => { const [day, month, year] = value.split('.'); return Date.parse(`${year}-${month}-${day}T00:00:00+03:00`); };
     return request.guildId === guildId && request.userId === userId && request.status === 'approved'
-      && date(request.startDate) <= Date.now() && date(request.endDate) + 86400000 > Date.now();
+      && afkDayStart(request.startDate) <= Date.now() && afkLeaveEnd(request) > Date.now();
   });
 }
 

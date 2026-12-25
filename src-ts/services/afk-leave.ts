@@ -25,6 +25,7 @@ export interface AfkLeaveService {
   handleMessage(message: any): Promise<boolean>;
   findRequest(requestId: string): AfkRequestRecord | null;
   pendingFor(guildId: string, userId: string): AfkRequestRecord | null;
+  expireLeaves(): Promise<void>;
   reviewFromTelegram(requestId: string, decision: 'approved' | 'declined', actorId: string, actorName: string, declineReason?: string): Promise<'ok' | 'not_found' | 'already_reviewed' | 'busy' | 'reason_required' | 'guild_missing' | 'failed'>;
 }
 
@@ -36,6 +37,16 @@ function parseDate(value: string): Date | null {
   const year = Number(match[3]);
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date : null;
+}
+
+export function afkDayStart(value: string): number {
+  const [day, month, year] = value.split('.');
+  return Date.parse(`${year}-${month}-${day}T00:00:00+03:00`);
+}
+
+/** The last day of a leave is included. */
+export function afkLeaveEnd(request: Pick<AfkRequestRecord, 'endDate'>): number {
+  return afkDayStart(request.endDate) + 86400000;
 }
 
 function normalizeDate(value: string): string {
@@ -102,6 +113,33 @@ export function createAfkLeaveService(options: {
 
   function pendingFor(guildId: string, userId: string): AfkRequestRecord | null {
     return store().afkRequests.find(request => request.guildId === guildId && request.userId === userId && request.status === 'pending') || null;
+  }
+
+  async function expireLeaves(): Promise<void> {
+    const roleId = config.approvedRoleId;
+    if (!roleId) return;
+    const time = now().getTime();
+    const approved = store().afkRequests.filter(request => request.status === 'approved');
+    const ended = approved.filter(request => !request.roleExpiredAt && afkLeaveEnd(request) <= time);
+    for (const request of ended) {
+      const guild = client.guilds.cache.get(request.guildId);
+      if (!guild || guild.available === false) continue;
+      const extended = approved.some(other => other.guildId === request.guildId && other.userId === request.userId && afkLeaveEnd(other) > time);
+      if (!extended) {
+        try {
+          const member = guild.members.cache.get(request.userId) || await guild.members.fetch(request.userId);
+          if (member.roles.cache.has(roleId)) await member.roles.remove(roleId, `AFK leave ${request.id} ended`);
+        } catch (error) {
+          // 10007: the member has left. Anything else is retried on the next run.
+          if ((error as { code?: unknown })?.code !== 10007) {
+            console.warn(`AFK role removal failed for request ${request.id}:`, error);
+            continue;
+          }
+        }
+      }
+      request.roleExpiredAt = now().toISOString();
+      storage.save();
+    }
   }
 
   function canManage(member: any): boolean {
@@ -567,5 +605,5 @@ export function createAfkLeaveService(options: {
     return false;
   }
 
-  return { handleInteraction, handleMessage, findRequest, pendingFor, reviewFromTelegram };
+  return { handleInteraction, handleMessage, findRequest, expireLeaves, pendingFor, reviewFromTelegram };
 }
