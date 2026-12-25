@@ -509,6 +509,7 @@ interface EventRuntimeOptions {
   findReactionRoleEntry(guildId: string, messageId: string, emojiKey: string): ReactionRoleEntryLike | null;
   getReactionEmojiKey(emoji: EmojiLike | null | undefined): string;
   canBypassChannelGuard(member: MemberLike | null | undefined): boolean;
+  isOwnChannelDeletion(channelId: string): boolean;
   fetchDeletedChannelExecutor(guild: GuildLike, channelId: string): Promise<{ id: string } | null>;
   restoreDeletedChannel(channel: ChannelDeleteLike, reason: string): Promise<unknown>;
   doPanelUpdate(guildId: string, force: boolean): Promise<unknown>;
@@ -2812,6 +2813,7 @@ export function registerEventRuntime(options: EventRuntimeOptions): void {
     findReactionRoleEntry,
     getReactionEmojiKey,
     canBypassChannelGuard,
+    isOwnChannelDeletion,
     fetchDeletedChannelExecutor,
     restoreDeletedChannel,
     doPanelUpdate,
@@ -3160,6 +3162,7 @@ export function registerEventRuntime(options: EventRuntimeOptions): void {
   client.on('channelDelete', trackListener(async (channel: ChannelDeleteLike) => {
     if (channel?.guild) scheduleBrainSnapshot(channel.guild);
     if (!channelGuard.enabled || !channel?.guild || !isPremiumGuild(channel.guild.id)) return;
+    if (isOwnChannelDeletion(channel.id)) return;
 
     try {
       const executor = await fetchDeletedChannelExecutor(channel.guild, channel.id);

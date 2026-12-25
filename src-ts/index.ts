@@ -13,6 +13,8 @@ import { drainWork, isStopping, trackWork } from './services/shutdown';
 import { registerFatalHandlers } from './services/fatal-errors';
 import { Client, DefaultRestOptions, EmbedBuilder, GatewayIntentBits, Partials, PermissionFlagsBits, type Guild, type GuildMember } from 'discord.js';
 import { protectDiscordRequests } from './services/discord-request-safety';
+import { createOwnChannelDeletions } from './services/own-channel-deletions';
+import { isWithinRolelessGrace } from './activity-policy';
 import { webSearchHealthLines } from './services/web-search';
 import { createUpdateArtworkRenderer } from './services/update-artwork';
 import { createAIService } from './ai';
@@ -136,7 +138,8 @@ const CURRENT_BUILD_SIGNATURE = buildCurrentBuildSignature(DEPLOY_BUILD_ID);
 const discordRateLimit = createDiscordRateLimitGuard(`${DATA_FILE}.discord-rate-limit.json`, {
   networkChangeId: process.env.DISCORD_NETWORK_CHANGE_ID
 });
-const discordSafeRequest = protectDiscordRequests(DefaultRestOptions.makeRequest, {
+const ownChannelDeletions = createOwnChannelDeletions();
+const discordSafeRequest = protectDiscordRequests(ownChannelDeletions.wrap(DefaultRestOptions.makeRequest), {
       blocked: () => discordRateLimit.blocked(),
       pause: ms => discordRateLimit.defer(ms),
       stopping: isStopping
@@ -185,7 +188,8 @@ const deepSeekService = createDeepSeekService({
   apiKey: AI_ENABLED ? aiApiKey : '',
   baseUrl: aiBaseUrl,
   model: aiModel,
-  timeoutMs: config.aiTimeoutMs
+  timeoutMs: config.aiTimeoutMs,
+  fetchImpl: budgetedFetch
 });
 const lawService = createLawService(deepSeekService.enabled ? deepSeekService : null);
 const supportTicketService = createSupportTicketService({ storage, client, config: config.supportTickets });
@@ -1432,6 +1436,7 @@ async function runRolelessCleanupDetailed(guildId: any, reason = 'interval', opt
 
     const nonEveryoneRoles = member.roles.cache.filter((role: any) => role.id !== guild.id);
     if (nonEveryoneRoles.size > 0) continue;
+    if (!force && isWithinRolelessGrace(member.joinedTimestamp)) continue;
 
     const blockedReason = explainKickFailure({ id: member.id, guild: { ownerId: guild.ownerId }, permissions: member.permissions, roles: member.roles, kickable: member.kickable }, botMember ? { id: botMember.id, permissions: botMember.permissions, roles: botMember.roles } : null);
     if (blockedReason) {
@@ -1633,6 +1638,7 @@ registerEventRuntime({
   findReactionRoleEntry,
   getReactionEmojiKey,
   canBypassChannelGuard,
+  isOwnChannelDeletion: ownChannelDeletions.has,
   fetchDeletedChannelExecutor,
   restoreDeletedChannel,
   doPanelUpdate,

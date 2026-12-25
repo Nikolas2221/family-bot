@@ -34,3 +34,9 @@ export function explainInactivity(data: ActivityHistory, joinedTimestamp: number
     + '; наблюдение ' + days(observed) + '; последнее сообщение ' + days(Number(data.lastMessageAt) || 0)
     + '; голос ' + days(Number(data.lastVoiceAt) || 0) + '; любая активность ' + days(last);
 }
+
+export const ROLELESS_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isWithinRolelessGrace(joinedTimestamp: number | null | undefined, now = Date.now()): boolean {
+  return !joinedTimestamp || now - joinedTimestamp < ROLELESS_GRACE_MS;
+}
